@@ -121,7 +121,8 @@ class Simulator:
     idempotency: dict[str, tuple[str, int, dict]] = field(default_factory=dict)
     faults: list[tuple[str, str, str]] = field(default_factory=list)  # (method, path prefix, fault)
     calls: list[tuple[str, str]] = field(default_factory=list)
-    requests: list[dict] = field(default_factory=list)  # method, path, headers, json
+    requests: list[dict] = field(default_factory=list)  # reached the app: method, path, headers, json
+    sent: list[dict] = field(default_factory=list)  # left the client (SimTransport), even if then lost
 
     # -- clock -----------------------------------------------------------
     def now(self) -> float:
@@ -389,6 +390,14 @@ class SimTransport(httpx.AsyncBaseTransport):
         self.inner = httpx.ASGITransport(app=app)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        body = await request.aread()
+        try:
+            parsed = json.loads(body) if body and "json" in request.headers.get("content-type", "") else None
+        except ValueError:
+            parsed = None
+        self.sim.sent.append(
+            {"method": request.method, "path": request.url.path, "headers": dict(request.headers), "json": parsed}
+        )
         fault = self.sim.take_fault(request.method, request.url.path, TRANSPORT_FAULTS)
         if fault == "refuse":
             raise httpx.ConnectError("connection refused (simulated)", request=request)

@@ -25,6 +25,7 @@ from . import __version__
 from .ai import build_ai
 from .audit import AuditService
 from .bank import BANK_NAMES, DEMO_ACCOUNTS, BankError, MockBank, build_bank, seed_mock_bank
+from .bank.flutterwave import SANDBOX_TEST_ACCOUNTS as FLW_SANDBOX_TEST_ACCOUNTS
 from .config import Settings, load_settings
 from .db import init_db, make_engine, make_session_factory
 from .intent import IntentClassifier
@@ -198,6 +199,35 @@ def verify_forge_signature(raw: bytes, timestamp: str, signature: str, secret: s
     return hmac.compare_digest("sha256=" + mac, signature or "")
 
 
+def verify_flutterwave_webhook(raw: bytes, headers, secret: str) -> bool:
+    """Flutterwave webhook check (integration brief §7). Accepts either format:
+
+    * v4 accounts: ``flutterwave-signature`` = base64(HMAC-SHA256(secret, raw body));
+    * v3 accounts: ``verif-hash`` = the secret hash itself.
+    """
+    if not secret:
+        return False
+    signature = headers.get("flutterwave-signature")
+    if signature:
+        expected = base64.b64encode(hmac.new(secret.encode(), raw, hashlib.sha256).digest()).decode()
+        return hmac.compare_digest(signature.encode(), expected.encode())
+    plain = headers.get("verif-hash")
+    return bool(plain) and hmac.compare_digest(plain.encode(), secret.encode())
+
+
+FLUTTERWAVE_TRANSFER_EVENTS = {"transfer.disburse", "transfer.completed"}
+
+
+def check_flutterwave_live(settings: Settings) -> None:
+    """Sandbox controls never reach live; live money never runs with test settings."""
+    if settings.bank_mode != "flutterwave" or not settings.flw_is_live:
+        return
+    if not settings.is_production or settings.allow_dev_approval:
+        raise RuntimeError(
+            "FLW_ENV=live needs APP_ENV=production and ALLOW_DEV_APPROVAL=false: refusing to start"
+        )
+
+
 def _is_local(request: Request) -> bool:
     host = request.client.host if request.client else ""
     if host in _LOCAL_HOSTS:
@@ -210,6 +240,7 @@ def _is_local(request: Request) -> bool:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
+    check_flutterwave_live(settings)
     logging.basicConfig(
         level=getattr(logging, settings.log_level, logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
@@ -228,7 +259,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     tts = build_tts(settings)
     ai = build_ai(settings)
     intent = ai if ai is not None else IntentClassifier(settings)
-    bank = build_bank(settings, session_factory)
+    bank = build_bank(settings, session_factory, audit=audit)
     devices = DeviceService(session_factory, audit, security, settings)
     sessions = SessionService(session_factory, audit, settings)
     transfers = TransferService(session_factory, audit, bank, security, prompts, settings)
@@ -268,6 +299,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.warning(
                 "ADMIN_TOKEN is not set: /audit and /dev/bank endpoints only answer requests from this machine"
             )
+        bank_list_check = None
+        if hasattr(bank, "check_bank_list"):
+            # Flutterwave: load GET /banks once and log parser codes it does not list.
+            bank_list_check = asyncio.create_task(bank.check_bank_list())
         reconciler: asyncio.Task | None = None
         if settings.reconcile_interval_s > 0:
             reconciler = asyncio.create_task(_reconcile_loop())
@@ -280,6 +315,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             prewarm.cancel()
+            if bank_list_check is not None:
+                bank_list_check.cancel()
             if keepwarm is not None:
                 keepwarm.cancel()
             if reconciler is not None:
@@ -437,6 +474,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "mode": settings.bank_mode,
                 "simulated": settings.bank_is_simulated,
                 "ready": bank_ready,
+                **({"test_mode": True} if settings.bank_test_mode else {}),
             },
             "stt": {"provider": stt.name, "simulated": stt.simulated},
             "tts": {"provider": tts.name, "simulated": tts.simulated},
@@ -480,6 +518,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
                 for code, number, name in SANDBOX_BENEFICIARIES
             ]
+        elif settings.bank_mode == "flutterwave" and settings.bank_test_mode:
+            # Flutterwave's sandbox test accounts; the name comes from the bank at read-back.
+            demo_accounts = [
+                {
+                    "bank_code": code,
+                    "bank_name": BANK_NAMES.get(code, code),
+                    "account_number": number,
+                    "account_name": "Flutterwave test account",
+                }
+                for code, number in FLW_SANDBOX_TEST_ACCOUNTS
+            ]
         elif settings.bank_mode == "mock" and settings.dev_tools:
             demo_accounts = [
                 {
@@ -493,7 +542,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "app": settings.app_name,
             "version": __version__,
-            "bank": {"mode": settings.bank_mode, "simulated": settings.bank_is_simulated},
+            "bank": {
+                "mode": settings.bank_mode,
+                "simulated": settings.bank_is_simulated,
+                **({"test_mode": True} if settings.bank_test_mode else {}),
+            },
             "webauthn": {"rp_id": settings.webauthn_rp_id, "origin": settings.webauthn_origin},
             "dev_approval_allowed": security.dev_approval_allowed(),
             "allow_text_utterance": settings.allow_text_utterance,
@@ -618,7 +671,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "display_name": auth.user.display_name,
                 "language": auth.user.language,
                 "source_account": transfers.customer_ref_for(auth.user.id)
-                if not settings.bank_is_simulated
+                if settings.bank_mode == "sandbox"
                 else auth.user.source_account,
             },
             "device": {"id": auth.device.id, "credential_id": auth.device.credential_id},
@@ -873,6 +926,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "bank.webhook", details={"event": event[:60], "event_id": event_id[:80], "reference": reference[:80]}
         )
         if event.startswith("transfer.") and reference:
+            asyncio.create_task(_apply_event(reference))
+        return {"ok": True}
+
+    flw_seen: OrderedDict[str, float] = OrderedDict()
+
+    @app.post("/hooks/flutterwave")
+    async def flutterwave_webhook(request: Request):
+        """Flutterwave transfer webhook (integration brief §7).
+
+        Verified (v4 ``flutterwave-signature`` or v3 ``verif-hash``), de-duplicated
+        and answered at once. It only starts a re-check: the transfer changes
+        state after ``GET /transfers/{id}`` confirms it, never from this body.
+        """
+        secret = settings.flw_webhook_secret_hash
+        if not secret:
+            raise HTTPException(status_code=503, detail="FLW_WEBHOOK_SECRET_HASH is not configured")
+        raw = await request.body()
+        if not verify_flutterwave_webhook(raw, request.headers, secret):
+            raise HTTPException(status_code=401, detail="bad signature")
+        try:
+            payload = json.loads(raw or b"{}")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="bad json")
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="bad json")
+        event = str(payload.get("type") or payload.get("event") or "")
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        reference = str(data.get("reference") or "")
+        provider_id = str(data.get("id") or "")
+        # No event ID is documented: de-duplicate on event, transfer and status.
+        key = f"{event}:{provider_id}:{data.get('status') or ''}"
+        if key in flw_seen:
+            return {"ok": True, "duplicate": True}
+        flw_seen[key] = time.time()
+        while len(flw_seen) > 2000:
+            flw_seen.popitem(last=False)
+        audit.record_standalone(
+            "bank.webhook",
+            details={"provider": "flutterwave", "event": event[:60], "provider_id": provider_id[:80], "reference": reference[:80]},
+        )
+        if event in FLUTTERWAVE_TRANSFER_EVENTS and reference:
             asyncio.create_task(_apply_event(reference))
         return {"ok": True}
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+FLW_TOKEN_URL = "https://idp.flutterwave.com/realms/flutterwave/protocol/openid-connect/token"
 load_dotenv(PROJECT_ROOT / ".env")
 
 
@@ -63,6 +64,28 @@ class Settings:
     sandbox_test_outcome: str = ""
     forge_webhook_secret: str = ""
     gateway_requests_per_min: int = 55
+
+    # Flutterwave v4 Transfers API (BANK_MODE=flutterwave). The three secrets
+    # belong in .env or the host's secret store only, never in the repo.
+    flw_env: str = "sandbox"  # sandbox | live
+    flw_base_url: str = ""  # override for the local simulator; empty = by FLW_ENV
+    flw_token_url: str = FLW_TOKEN_URL
+    flw_client_id: str = field(default="", repr=False)
+    flw_client_secret: str = field(default="", repr=False)
+    flw_webhook_secret_hash: str = field(default="", repr=False)
+    flw_callback_url: str = ""
+    flw_timeout_s: float = 12.0
+    flw_settle_wait_s: float = 6.0
+    flw_test_scenario: str = ""  # sandbox only: X-Scenario-Key: scenario:<value>
+    # Flutterwave pays from one merchant balance: only one customer may spend it.
+    flw_single_customer_demo: bool = True
+    flw_allowed_user_ids: str = ""
+    # Brief §5 recovery step 3: after a lost reply, send the identical saved
+    # request once more under the same idempotency key. This relaxes the
+    # "never resend after a timeout" rule in CLAUDE.md, so it is off until the
+    # team approves it (task 11). Off: a lost reply waits for a status read or
+    # a webhook, and is flagged for a manual check.
+    flw_replay_on_timeout: bool = False
 
     stt_provider: str = "mock"
     tts_provider: str = "mock"
@@ -196,6 +219,19 @@ class Settings:
         return self.bank_mode == "mock"
 
     @property
+    def flw_is_live(self) -> bool:
+        return self.flw_env == "live"
+
+    @property
+    def bank_test_mode(self) -> bool:
+        """A real provider's test environment (shown as "test" in the app)."""
+        return self.bank_mode == "flutterwave" and not self.flw_is_live
+
+    @property
+    def flw_allowed_ids(self) -> set[str]:
+        return {part.strip() for part in self.flw_allowed_user_ids.split(",") if part.strip()}
+
+    @property
     def is_production(self) -> bool:
         return self.env.lower() in {"production", "prod"}
 
@@ -239,16 +275,26 @@ def _llm_default(field: str) -> str:
 def _bank_mode() -> str:
     value = os.getenv("BANK_MODE", "mock").strip().lower()
     # "xtradot" and "forge" are names for the organisers' sandbox.
-    return "sandbox" if value in {"sandbox", "xtradot", "forge"} else value
+    if value in {"sandbox", "xtradot", "forge"}:
+        return "sandbox"
+    if value in {"flutterwave", "flw"}:
+        return "flutterwave"
+    return value
+
+
+def _flw_env() -> str:
+    value = os.getenv("FLW_ENV", "sandbox").strip().lower()
+    return "live" if value in {"live", "production", "prod"} else "sandbox"
 
 
 def load_settings() -> Settings:
+    bank_mode = _bank_mode()
     return Settings(
         app_name=os.getenv("APP_NAME", "Avenza"),
         env=os.getenv("APP_ENV", "development"),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         database_url=os.getenv("DATABASE_URL", "sqlite:///./avenza.db"),
-        bank_mode=_bank_mode(),
+        bank_mode=bank_mode,
         gateway_key=os.getenv("GATEWAY_KEY", "") or os.getenv("SANDBOX_API_KEY", ""),
         sandbox_base_url=os.getenv(
             "SANDBOX_BASE_URL", "http://bank-api.ingress-apisix.svc.cluster.local/v1"
@@ -259,6 +305,19 @@ def load_settings() -> Settings:
         sandbox_test_outcome=os.getenv("SANDBOX_TEST_OUTCOME", "").strip().lower(),
         forge_webhook_secret=os.getenv("FORGE_WEBHOOK_SECRET", ""),
         gateway_requests_per_min=_int("GATEWAY_REQUESTS_PER_MIN", 55),
+        flw_env=_flw_env(),
+        flw_base_url=os.getenv("FLW_BASE_URL", "").strip().rstrip("/"),
+        flw_token_url=os.getenv("FLW_TOKEN_URL", "").strip() or FLW_TOKEN_URL,
+        flw_client_id=os.getenv("FLW_CLIENT_ID", "").strip(),
+        flw_client_secret=os.getenv("FLW_CLIENT_SECRET", "").strip(),
+        flw_webhook_secret_hash=os.getenv("FLW_WEBHOOK_SECRET_HASH", "").strip(),
+        flw_callback_url=os.getenv("FLW_CALLBACK_URL", "").strip(),
+        flw_timeout_s=_float("FLW_TIMEOUT_S", 12.0),
+        flw_settle_wait_s=_float("FLW_SETTLE_WAIT_S", 6.0),
+        flw_test_scenario=os.getenv("FLW_TEST_SCENARIO", "").strip().lower(),
+        flw_single_customer_demo=_bool("FLW_SINGLE_CUSTOMER_DEMO", True),
+        flw_allowed_user_ids=os.getenv("FLW_ALLOWED_USER_IDS", ""),
+        flw_replay_on_timeout=_bool("FLW_REPLAY_ON_TIMEOUT", False),
         stt_provider=os.getenv("STT_PROVIDER", "mock").strip().lower(),
         tts_provider=os.getenv("TTS_PROVIDER", "mock").strip().lower(),
         allow_text_utterance=_bool("ALLOW_TEXT_UTTERANCE", True),
@@ -287,7 +346,8 @@ def load_settings() -> Settings:
         ai_stt_choice=os.getenv("AI_STT_CHOICE", "").strip(),
         ai_stt_timeout_s=_float("AI_STT_TIMEOUT_S", 8.0),
         stt_streaming=_bool("STT_STREAMING", True),
-        reconcile_interval_s=_float("RECONCILE_INTERVAL_S", 5.0),
+        # Flutterwave asks clients not to poll too often (brief §7).
+        reconcile_interval_s=_float("RECONCILE_INTERVAL_S", 10.0 if bank_mode == "flutterwave" else 5.0),
         reconcile_stale_s=_int("RECONCILE_STALE_S", 20),
         reconcile_resubmit_s=_int("RECONCILE_RESUBMIT_S", 60),
         latency_log=os.getenv("LATENCY_LOG", "reports/latency.jsonl"),

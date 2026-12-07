@@ -14,13 +14,16 @@ from .adapter import (
     BankTimeout,
     BankUnavailable,
 )
+from .flutterwave import FlutterwaveBank
 from .mock import BANK_NAMES, BANK_MODES, DEMO_ACCOUNTS, MockBank, seed_mock_bank
 from .sandbox import SandboxBank, XtradotBank
 
 
-def build_bank(settings: Settings, session_factory: sessionmaker) -> BankAdapter:
+def build_bank(settings: Settings, session_factory: sessionmaker, audit=None) -> BankAdapter:
     if settings.bank_mode == "sandbox":
         return SandboxBank(settings)
+    if settings.bank_mode == "flutterwave":
+        return FlutterwaveBank(settings, session_factory, audit=audit)
     return MockBank(session_factory)
 
 
@@ -34,6 +37,7 @@ __all__ = [
     "BankResult",
     "BankTimeout",
     "BankUnavailable",
+    "FlutterwaveBank",
     "MockBank",
     "SandboxBank",
     "XtradotBank",

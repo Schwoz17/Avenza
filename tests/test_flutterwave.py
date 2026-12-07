@@ -57,7 +57,7 @@ def flw_settings(**changes) -> Settings:
         "flw_client_id": CLIENT_ID,
         "flw_client_secret": CLIENT_SECRET,
         "flw_webhook_secret_hash": WEBHOOK_SECRET,
-        "flw_settle_wait_s": 1.5,
+        "flw_settle_wait_s": 0.8,
         "flw_test_scenario": "",
         "flw_single_customer_demo": True,
         "flw_allowed_user_ids": "",
@@ -101,7 +101,8 @@ def states(events):
 
 
 def payout_posts(sim):
-    return [r for r in sim.requests if r["method"] == "POST" and r["path"] == "/direct-transfers"]
+    """Every payout POST that left Avenza, including ones the network then lost."""
+    return [r for r in sim.sent if r["method"] == "POST" and r["path"] == "/direct-transfers"]
 
 
 async def pay(services, text=ACCESS_31, customer=None):
@@ -355,7 +356,7 @@ async def test_connection_refused_fails_and_says_money_has_not_moved(services, s
     # The saved request is never replayed for a transfer that was refused.
     status = await services["bank"].get_transfer_status(reference=t.bank_reference, idempotency_key=t.idempotency_key)
     assert status.status == "NOT_FOUND"
-    assert len(payout_posts(sim)) == 0 and sim.payout_count == 0
+    assert len(payout_posts(sim)) == 1 and sim.payout_count == 0  # only the refused attempt
 
 
 async def test_insufficient_balance_is_a_definite_failure(services, sim):
