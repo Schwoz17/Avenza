@@ -226,6 +226,39 @@ database as sensitive.
   no biometric data, only a signature.
 - No PINs, card numbers, CVVs, passwords, or funds are stored.
 
+### Flutterwave mode (`BANK_MODE=flutterwave`)
+
+Flutterwave pays out of **one merchant balance**, not each customer's own
+account. Until there is a per-customer ledger (or each partner connects its own
+Flutterwave account), this build is a **single-customer demo**:
+
+- `FLW_SINGLE_CUSTOMER_DEMO=true` (default): enrolment refuses a second
+  customer; only the first customer, or IDs in `FLW_ALLOWED_USER_IDS`, may add a
+  device. The adapter also refuses any other customer (`not_permitted`) before
+  anything is sent, and answers balance questions only for that customer.
+- History comes from Avenza's own records: `list_transactions` is always empty,
+  because Flutterwave's list holds every user's payouts.
+- `FLW_CLIENT_ID`, `FLW_CLIENT_SECRET`, `FLW_WEBHOOK_SECRET_HASH` live in `.env`
+  or the host's secret store only, and are kept out of `Settings`' repr. Logs
+  carry method, path, status and trace ID: never the token, the secret or a full
+  account number.
+- `X-Scenario-Key` is sent only with `FLW_ENV=sandbox`. `FLW_ENV=live` refuses to
+  start unless `APP_ENV=production` and `ALLOW_DEV_APPROVAL=false`.
+- Paying twice: one Avenza idempotency key always gives the same
+  `X-Idempotency-Key` and the same `AVZ-` reference, and Flutterwave refuses a
+  reused reference. The request is saved in `provider_transfers` before it is
+  sent, so a lost reply can be traced.
+- A lost reply or a 5xx is an unknown outcome (`PENDING_UNKNOWN`): **no resend**.
+  The brief's identical-replay recovery (same body, same key, at most once) is
+  behind `FLW_REPLAY_ON_TIMEOUT`, **off** until reviewed, because it relaxes
+  invariant 7. With it off, such a transfer is flagged
+  `flw.needs_manual_check` in the audit log for someone to look up in the
+  Flutterwave dashboard.
+- Webhooks (`/hooks/flutterwave`) are verified (`flutterwave-signature` HMAC or
+  `verif-hash`) and only trigger a status read; they never change a transfer.
+- `provider_transfers` must survive restarts: use Postgres or a persistent
+  volume, never a disk that a redeploy wipes.
+
 ---
 
 ## 8. Risk controls
@@ -287,6 +320,11 @@ Before exposing an instance beyond your machine:
 - No rate limiting in the app itself.
 - No key rotation or encryption at rest beyond the database's own controls.
 - The sandbox bank adapter's endpoints are placeholders marked `CONFIRM`.
+- Flutterwave mode is single-customer only, and is tested against a local
+  simulator; the facts in section 12 of the integration brief (webhook header,
+  idempotency-key lifetime, insufficient-balance error code, bank-list and
+  balance paths) are unconfirmed until `scripts/flw_smoke.py` runs against the
+  real sandbox.
 - Live STT/TTS adapters are not verified against provider accounts.
 - Non-English prompt translations are unverified.
 - SQLite is not suitable for multi-writer production use.

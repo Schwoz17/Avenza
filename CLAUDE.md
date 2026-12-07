@@ -15,7 +15,7 @@ Avenza reads back the bank-verified name, the customer says yes, and only a
 | Path | What |
 | --- | --- |
 | `avenza/` | FastAPI backend: `main.py` (REST + lifespan), `ws.py` (voice WebSocket), `orchestrator.py` (turn logic), `services/transfers.py` (money path), `state_machine.py`, `parser.py`, `intent.py`, `security.py` (WebAuthn) |
-| `avenza/bank/` | `mock.py` (local), `sandbox.py` (**Xtradot Bank**, the real Forge sandbox), `xtradot_sim.py` (local simulator of the sandbox) |
+| `avenza/bank/` | `mock.py` (local), `sandbox.py` (**Xtradot Bank**, the real Forge sandbox), `xtradot_sim.py` (local simulator of the sandbox), `flutterwave.py` (**Flutterwave v4**, `BANK_MODE=flutterwave`), `flutterwave_sim.py` (its simulator, with network fault switches), `names.py` (shared name helpers) |
 | `avenza/providers/ai_speech.py` | Live STT (with provider fallback chain) and YarnGPT TTS wrappers |
 | `avenza_ai/` | AI package: amount/time parsers, LLM intent, `providers/ws_stt.py` (Deepgram, **YarnGPT ASR**, **Intron Sahara**), `providers/yarngpt_tts.py` |
 | `frontend/` | The frontend team's app (Preact + TypeScript + Vite), from PR #1 `add-frontend`. Built inside the Docker image and served by the backend at `/` (same origin as the API). Env: `VITE_BACKEND_MODE`, `VITE_API_BASE_URL` (empty = same origin), `VITE_WS_URL` |
@@ -29,7 +29,7 @@ Avenza reads back the bank-verified name, the customer says yes, and only a
 ## Everyday commands (Git Bash on Windows)
 
 ```bash
-python -m pytest -q                               # must stay green (520 tests)
+python -m pytest -q                               # must stay green (669 tests; pytest.ini already adds -q, so plain `pytest` shows the count)
 python -m avenza.bank.xtradot_sim                 # local Xtradot simulator on :9100
 BANK_MODE=sandbox GATEWAY_KEY=dev-team-key SANDBOX_BASE_URL=http://127.0.0.1:9100/v1 \
   DATABASE_URL=sqlite:///./local-test.db ALLOW_DEV_APPROVAL=true python run.py
@@ -65,11 +65,27 @@ override the ConfigMap) and uses the `regcred` pull secret automatically.
   - One transfer in flight per customer. Idempotency key on every money POST.
   - "Your money has not moved" is only said when it is true (`safe_error_events`).
   - Charges are read from the bank response, never hard-coded.
+  - **Flutterwave**: a lost reply or 5xx is `PENDING_UNKNOWN`, never resent. The brief's
+    identical replay is behind `FLW_REPLAY_ON_TIMEOUT` (default **false**) until Henry and
+    Muiz approve it. Single-customer demo only (`FLW_SINGLE_CUSTOMER_DEMO`): one merchant balance.
 - **Synthetic data only**: use the guide's fixtures (see `docs/FORGE.md`).
 - **Gateway budget**: bank + Huawei MaaS share 60 requests/minute; the limiter
   in `avenza/gateway.py` keeps bank calls first. `/healthz` makes no platform calls.
 - Windows line endings break `deploy.sh` and secrets: run the `sed` above after editing.
 - Keep `python -m pytest -q` green; add a regression test with every fix.
+
+## Flutterwave mode (7 Dec 2026, from the integration brief)
+
+```bash
+python -m avenza.bank.flutterwave_sim             # local Flutterwave v4 simulator on :9200
+BANK_MODE=flutterwave FLW_BASE_URL=http://127.0.0.1:9200 FLW_TOKEN_URL=http://127.0.0.1:9200/oauth/token \
+  FLW_CLIENT_ID=sim-client FLW_CLIENT_SECRET=sim-secret FLW_WEBHOOK_SECRET_HASH=dev-hash python run.py
+python scripts/flw_smoke.py [--transfer [--twice]] [--scenario failed]   # real sandbox creds in .env
+```
+
+- Tests: `tests/test_flutterwave.py` (written before the adapter; every money test counts payouts).
+- Not done yet (need real sandbox credentials or a phone): brief tasks 1, 2 (section 12 facts),
+  10 (compare Flutterwave's bank list with `BANK_NAMES`), 11 (review the replay rule), 12 (phone run).
 
 ## Platform facts (Forge Sandbox Participant Platform Guide v1.0)
 

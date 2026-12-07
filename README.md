@@ -24,7 +24,7 @@ real money and is labelled as simulated everywhere it appears.
 | Latency logging | **Working.** Per-stage timings in `reports/latency.jsonl`; `python scripts/latency_report.py` prints median and p90. |
 | Hash-chained audit log | **Working.** Tamper, deletion and broken links are detected by `/audit/verify`. |
 | WebSocket + PWA client | **Working.** Installable PWA, mic capture, VAD, read-back, fingerprint approval, typed-text fallback. |
-| Bank | **Simulated** by default (`BANK_MODE=mock`). `BANK_MODE=sandbox` uses the **Xtradot Bank sandbox** (Forge 2026 guide §5): name-enquiry refs, intra/interbank, idempotency, never-resend on timeout, requery, charges, reversals, signed webhooks, history, receipts and balance. Tested end to end against a local simulator built from the guide; run `scripts/sandbox_smoke.py` in the cluster to confirm against the real sandbox. All data is synthetic. |
+| Bank | **Simulated** by default (`BANK_MODE=mock`). `BANK_MODE=sandbox` uses the **Xtradot Bank sandbox** (Forge 2026 guide §5): name-enquiry refs, intra/interbank, idempotency, never-resend on timeout, requery, charges, reversals, signed webhooks, history, receipts and balance. Tested end to end against a local simulator built from the guide; run `scripts/sandbox_smoke.py` in the cluster to confirm against the real sandbox. `BANK_MODE=flutterwave` pays through the **Flutterwave v4 Transfers API** from a merchant balance (**single-customer demo**, see `docs/SECURITY.md`); tested against `avenza/bank/flutterwave_sim.py`, confirm with `scripts/flw_smoke.py`. All data is synthetic. |
 | Deployment | **Ready for the Forge cluster**: `deploy/forge/` (manifest, deploy script) and `docs/FORGE.md`. Huawei MaaS (`glm-5.2`) for the LLM fallback. |
 | Speech-to-text | **Simulated** by default: the browser's speech recognition or typed text supplies the transcript. With `STT_PROVIDER=ai`, audio streams live to Deepgram/YarnGPT/Sahara with partial transcripts and a batch fallback. Not yet tested against live accounts. |
 | Text-to-speech | **Simulated** by default: the browser speaks the prompts. With `TTS_PROVIDER=yarngpt` (or `yarn`), every prompt including the read-back is synthesised server-side, cached, and sent inside `prompt.play`; the device voice is the fallback. Not yet tested against a live account. |
@@ -160,7 +160,7 @@ Copy `.env.example` to `.env` and edit. The important switches:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | `sqlite:///./avenza.db` | SQLite out of the box; `postgresql+psycopg://...` for Postgres. |
-| `BANK_MODE` | `mock` | `mock` = local simulation, `sandbox` = organiser adapter with placeholder endpoints. |
+| `BANK_MODE` | `mock` | `mock` = local simulation, `sandbox` = Xtradot (Forge) sandbox, `flutterwave` (or `flw`) = Flutterwave v4; see the `FLW_*` lines in `.env.example`. |
 | `STT_PROVIDER` | `mock` | `mock`, `deepgram`, `yarn`, `sahara`. |
 | `TTS_PROVIDER` | `mock` | `mock` (browser speech) or `yarn`. |
 | `ALLOW_TEXT_UTTERANCE` | `true` | Allows typed/browser-recognition text in the demo. |
