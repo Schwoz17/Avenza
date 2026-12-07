@@ -60,14 +60,16 @@ override the ConfigMap) and uses the `regcred` pull secret automatically.
   leaked once already. Never print a key in output; check with `${#VAR}`.
 - **Money safety invariants** (judges assess these; tests cover them):
   - Only a verified WebAuthn assertion (user verification required) approves a transfer.
-  - **On a bank timeout (504 / no reply) never resend.** Only `GET /transfers/{reference}`
+  - **Xtradot mode: on a bank timeout (504 / no reply) never resend.** Only `GET /transfers/{reference}`
     and `POST /transfers/interbank/requery`. Resending is disabled for Xtradot.
+  - **Flutterwave mode: only one identical replay: same stored body, same idempotency key, same reference, at most once, approved by Henry and Muiz on 8 Dec 2026.**
+    Nothing else is ever resent. `FLW_REPLAY_ON_TIMEOUT` (default **true**) switches it off.
   - One transfer in flight per customer. Idempotency key on every money POST.
   - "Your money has not moved" is only said when it is true (`safe_error_events`).
   - Charges are read from the bank response, never hard-coded.
-  - **Flutterwave**: a lost reply or 5xx is `PENDING_UNKNOWN`, never resent. The brief's
-    identical replay is behind `FLW_REPLAY_ON_TIMEOUT` (default **false**) until Henry and
-    Muiz approve it. Single-customer demo only (`FLW_SINGLE_CUSTOMER_DEMO`): one merchant balance.
+  - **Flutterwave**: a lost reply or 5xx is `PENDING_UNKNOWN` until a status read settles it;
+    any replay outcome other than success stays pending (never `FAILED`).
+    Single-customer demo only (`FLW_SINGLE_CUSTOMER_DEMO`): one merchant balance.
 - **Synthetic data only**: use the guide's fixtures (see `docs/FORGE.md`).
 - **Gateway budget**: bank + Huawei MaaS share 60 requests/minute; the limiter
   in `avenza/gateway.py` keeps bank calls first. `/healthz` makes no platform calls.
@@ -85,7 +87,7 @@ python scripts/flw_smoke.py [--transfer [--twice]] [--scenario failed]   # real 
 
 - Tests: `tests/test_flutterwave.py` (written before the adapter; every money test counts payouts).
 - Not done yet (need real sandbox credentials or a phone): brief tasks 1, 2 (section 12 facts),
-  10 (compare Flutterwave's bank list with `BANK_NAMES`), 11 (review the replay rule), 12 (phone run).
+  10 (compare Flutterwave's bank list with `BANK_NAMES`), 12 (phone run). Task 11 (replay rule) approved 8 Dec 2026.
 
 ## Platform facts (Forge Sandbox Participant Platform Guide v1.0)
 

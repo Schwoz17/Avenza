@@ -19,11 +19,10 @@ Money-safety rules (CLAUDE.md, docs/SECURITY.md), as they apply here:
 * On a lost reply (timeout, dropped connection, 5xx) the outcome is unknown:
   ``BankTimeout``, never a resend. ``allows_resend_on_not_found = False`` so
   ``TransferService`` never calls ``create_transfer`` twice either.
-* The brief's recovery step 3 (replay the identical saved request once under
-  the same key) is implemented but **off** unless ``FLW_REPLAY_ON_TIMEOUT=true``,
-  because it relaxes "never resend after a timeout". Until the team approves it
-  (task 11), a lost reply with no Flutterwave ID stays pending and is flagged
-  ``flw.needs_manual_check``.
+* The one exception, brief §5 recovery step 3: only one identical replay: same stored body, same idempotency key, same reference, at most once, approved by Henry and Muiz on 8 Dec 2026.
+  It runs only from ``get_transfer_status`` for a saved request with no
+  Flutterwave ID. ``FLW_REPLAY_ON_TIMEOUT=false`` switches it off; a lost reply
+  then stays pending and is flagged ``flw.needs_manual_check``.
 * ``FAILED`` (and so "no money moved") only for definite refusals or when the
   request certainly never left (``BankNotSent``).
 * The fee is read from ``GET /transfers/{id}``, never hard-coded.

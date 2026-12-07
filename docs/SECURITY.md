@@ -33,6 +33,8 @@ These are the rules that must never be weakened. Each has a test.
    before retrying a timeout.
 7. **Failure never retries silently.**
    `FAILED` is terminal. `PENDING_UNKNOWN` requires an explicit status check.
+   Xtradot mode: never resend after a timeout. Flutterwave mode: only one identical replay: same stored body, same idempotency key, same reference, at most once, approved by Henry and Muiz on 8 Dec 2026
+   (see "Flutterwave mode" below).
 8. **No silence-driven transitions.**
    Timers only expire drafts and approvals. They never approve or submit.
 9. **The dev bypass cannot run in production.**
@@ -248,12 +250,14 @@ Flutterwave account), this build is a **single-customer demo**:
   `X-Idempotency-Key` and the same `AVZ-` reference, and Flutterwave refuses a
   reused reference. The request is saved in `provider_transfers` before it is
   sent, so a lost reply can be traced.
-- A lost reply or a 5xx is an unknown outcome (`PENDING_UNKNOWN`): **no resend**.
-  The brief's identical-replay recovery (same body, same key, at most once) is
-  behind `FLW_REPLAY_ON_TIMEOUT`, **off** until reviewed, because it relaxes
-  invariant 7. With it off, such a transfer is flagged
-  `flw.needs_manual_check` in the audit log for someone to look up in the
-  Flutterwave dashboard.
+- A lost reply or a 5xx is an unknown outcome (`PENDING_UNKNOWN`). The rule:
+  **only one identical replay: same stored body, same idempotency key, same reference, at most once, approved by Henry and Muiz on 8 Dec 2026.** The replay is claimed with an atomic database
+  update, so concurrent status checks cannot send it twice. Flutterwave returns
+  the original response if the first request arrived, or creates the transfer
+  if it did not: either way one transfer. Any outcome of the replay other than
+  success stays `PENDING_UNKNOWN` with `flw.needs_manual_check` in the audit log,
+  never `FAILED`. `FLW_REPLAY_ON_TIMEOUT=false` (default `true`) returns to
+  "never resend".
 - Webhooks (`/hooks/flutterwave`) are verified (`flutterwave-signature` HMAC or
   `verif-hash`) and only trigger a status read; they never change a transfer.
 - `provider_transfers` must survive restarts: use Postgres or a persistent

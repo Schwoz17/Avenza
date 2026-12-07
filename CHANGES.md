@@ -12,8 +12,9 @@ new tests fail on the previous code, which shows they catch the defects below.
 - New `provider_transfers` table (created automatically), `POST /hooks/flutterwave`,
   `FLW_*` settings, `bank.test_mode` in `/health` and `/config`.
 - Single-customer demo guard: one customer may spend the merchant balance.
-- The brief's identical-replay recovery is behind `FLW_REPLAY_ON_TIMEOUT=false`
-  until reviewed; with it off, a lost reply is never resent.
+- After a lost reply: one identical replay (same stored body, same idempotency
+  key, same reference, at most once), approved by Henry and Muiz on 8 Dec 2026.
+  On by default; `FLW_REPLAY_ON_TIMEOUT=false` switches it off.
 - `mock` and `sandbox` modes are unchanged; `display_name`/`same_name` moved to
   `avenza/bank/names.py` (still importable from `sandbox.py`).
 

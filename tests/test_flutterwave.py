@@ -61,7 +61,7 @@ def flw_settings(**changes) -> Settings:
         "flw_test_scenario": "",
         "flw_single_customer_demo": True,
         "flw_allowed_user_ids": "",
-        "flw_replay_on_timeout": False,
+        # flw_replay_on_timeout is left at its shipped default (true).
     }
     base.update(changes)
     return Settings().for_test(**base)
@@ -422,12 +422,25 @@ async def test_5xx_on_the_payout_is_an_unknown_outcome(services, sim):
 
 
 # ---------------------------------------------------------------------------
-# Lost replies: never resend unless the identical-replay rule is switched on
+# Lost replies: one identical replay by default; never resend when switched off
 # ---------------------------------------------------------------------------
 
 
-async def test_dropped_reply_is_never_resent_by_default(services, sim):
-    """CLAUDE.md: on a timeout, never resend. FLW_REPLAY_ON_TIMEOUT is off by default."""
+def test_replay_is_on_by_default_and_can_be_switched_off(monkeypatch):
+    from avenza.config import load_settings
+
+    assert Settings().flw_replay_on_timeout is True
+    monkeypatch.setenv("BANK_MODE", "flutterwave")
+    monkeypatch.delenv("FLW_REPLAY_ON_TIMEOUT", raising=False)
+    assert load_settings().flw_replay_on_timeout is True
+    monkeypatch.setenv("FLW_REPLAY_ON_TIMEOUT", "false")
+    assert load_settings().flw_replay_on_timeout is False
+
+
+@pytest.mark.parametrize("settings", [flw_settings(flw_replay_on_timeout=False)], ids=["replay_off"])
+async def test_dropped_reply_is_never_resent_when_replay_is_off(services, sim):
+    """FLW_REPLAY_ON_TIMEOUT=false: on a timeout, never resend."""
+    assert services["settings"].flw_replay_on_timeout is False
     sim.fail_next("drop_after")
     _c, _r, done = await pay(services)
     assert states(done) == [TransferState.PENDING_UNKNOWN.value]
@@ -443,6 +456,7 @@ async def test_dropped_reply_is_never_resent_by_default(services, sim):
     assert row.provider_id is None and row.request_json["reference"] == t.bank_reference
 
 
+@pytest.mark.parametrize("settings", [flw_settings(flw_replay_on_timeout=False)], ids=["replay_off"])
 async def test_lost_reply_is_never_given_up_as_failed_with_replay_off(services, sim):
     """Replay off, reply dropped after Flutterwave paid: past the reconciler's 15-minute
     give-up the transfer must not become FAILED ("no money moved" would be false)."""
@@ -471,8 +485,10 @@ async def test_lost_reply_is_never_given_up_as_failed_with_replay_off(services, 
     assert sim.payout_count == 1 and len(payout_posts(sim)) == 1
 
 
+@pytest.mark.parametrize("settings", [flw_settings(flw_replay_on_timeout=False)], ids=["replay_off"])
 async def test_stale_sending_row_is_pending_not_not_found(services, sim):
     """A row left in SENDING (process died mid-POST) is unknown, never NOT_FOUND."""
+    assert services["settings"].flw_replay_on_timeout is False
     from datetime import timedelta
 
     from avenza.bank.flutterwave import SENDING
@@ -492,7 +508,8 @@ async def test_stale_sending_row_is_pending_not_not_found(services, sim):
 
 
 async def test_reply_dropped_after_processing_replays_and_gets_the_cached_reply(sim):
-    settings = flw_settings(flw_replay_on_timeout=True)
+    settings = flw_settings()  # replay on: the shipped default
+    assert settings.flw_replay_on_timeout is True
     services = _full_services(settings)
     try:
         sim.fail_next("drop_after")
@@ -512,7 +529,8 @@ async def test_reply_dropped_after_processing_replays_and_gets_the_cached_reply(
 
 
 async def test_reply_dropped_before_processing_replay_creates_it_once(sim):
-    settings = flw_settings(flw_replay_on_timeout=True)
+    settings = flw_settings()  # replay on: the shipped default
+    assert settings.flw_replay_on_timeout is True
     services = _full_services(settings)
     try:
         sim.fail_next("drop_before")
@@ -528,7 +546,8 @@ async def test_reply_dropped_before_processing_replay_creates_it_once(sim):
 
 
 async def test_replay_is_sent_at_most_once(sim):
-    settings = flw_settings(flw_replay_on_timeout=True)
+    settings = flw_settings()  # replay on: the shipped default
+    assert settings.flw_replay_on_timeout is True
     services = _full_services(settings)
     try:
         sim.fail_next("drop_before", times=2)  # the original and the replay both lost
@@ -544,8 +563,29 @@ async def test_replay_is_sent_at_most_once(sim):
         services["engine"].dispose()
 
 
+async def test_replay_is_sent_at_most_once_when_both_replies_are_lost_after_processing(sim):
+    """Flutterwave paid, then both the reply and the replay's reply were lost: one payout,
+    two POSTs, and later checks never send a third."""
+    settings = flw_settings()  # replay on: the shipped default
+    assert settings.flw_replay_on_timeout is True
+    services = _full_services(settings)
+    try:
+        sim.fail_next("drop_after", times=2)
+        _c, _r, done = await pay(services)
+        assert states(done) == [TransferState.PENDING_UNKNOWN.value]
+        for _ in range(3):
+            await settle_later(services, sim, 0.05)
+        assert len(payout_posts(sim)) == 2 and sim.payout_count == 1
+        t = only_transfer(services)
+        assert services["transfers"].get(t.id).state == TransferState.PENDING_UNKNOWN.value
+        assert audit_events(services, "flw.needs_manual_check")
+    finally:
+        services["engine"].dispose()
+
+
 async def test_reused_reference_with_expired_key_stays_pending_and_never_sends_a_new_reference(sim):
-    settings = flw_settings(flw_replay_on_timeout=True, flw_allowed_user_ids="cust-1")
+    settings = flw_settings(flw_allowed_user_ids="cust-1")  # replay on: the shipped default
+    assert settings.flw_replay_on_timeout is True
     services = _full_services(settings)
     try:
         bank = services["bank"]

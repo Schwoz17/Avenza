@@ -81,11 +81,11 @@ class Settings:
     flw_single_customer_demo: bool = True
     flw_allowed_user_ids: str = ""
     # Brief §5 recovery step 3: after a lost reply, send the identical saved
-    # request once more under the same idempotency key. This relaxes the
-    # "never resend after a timeout" rule in CLAUDE.md, so it is off until the
-    # team approves it (task 11). Off: a lost reply waits for a status read or
-    # a webhook, and is flagged for a manual check.
-    flw_replay_on_timeout: bool = False
+    # request once more under the same idempotency key, same reference, at most
+    # once. Approved by Henry and Muiz on 8 Dec 2026 (task 11), so on by
+    # default. FLW_REPLAY_ON_TIMEOUT=false switches it off: a lost reply then
+    # waits for a status read or a webhook, and is flagged for a manual check.
+    flw_replay_on_timeout: bool = True
 
     stt_provider: str = "mock"
     tts_provider: str = "mock"
@@ -317,7 +317,7 @@ def load_settings() -> Settings:
         flw_test_scenario=os.getenv("FLW_TEST_SCENARIO", "").strip().lower(),
         flw_single_customer_demo=_bool("FLW_SINGLE_CUSTOMER_DEMO", True),
         flw_allowed_user_ids=os.getenv("FLW_ALLOWED_USER_IDS", ""),
-        flw_replay_on_timeout=_bool("FLW_REPLAY_ON_TIMEOUT", False),
+        flw_replay_on_timeout=_bool("FLW_REPLAY_ON_TIMEOUT", True),
         stt_provider=os.getenv("STT_PROVIDER", "mock").strip().lower(),
         tts_provider=os.getenv("TTS_PROVIDER", "mock").strip().lower(),
         allow_text_utterance=_bool("ALLOW_TEXT_UTTERANCE", True),
