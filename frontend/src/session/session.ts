@@ -62,7 +62,8 @@ export const micLevel = mic.level
 export const isSpeaking = player.isSpeaking
 export const connection = transport.status
 export const lastLatency = lastTurn
-export const bankMode = signal<'mock' | 'sandbox' | 'live' | null>(null)
+export type BankMode = 'mock' | 'sandbox' | 'flutterwave' | 'live'
+export const bankMode = signal<BankMode | null>(null)
 export const hintGrown = signal(false)
 export const fingerprintRetry = signal(false)
 export const fingerprintDeadline = signal(0)
@@ -74,6 +75,8 @@ export const showLatency = signal(false)
 export const locked = signal(false)
 export const readbackWarnings = signal<string[]>([])
 export const bankSimulated = signal<boolean | null>(null)
+/** The backend reports `bank.test_mode` (Flutterwave sandbox): show the test label. */
+export const bankTestMode = signal<boolean>(false)
 export const duplicateNotice = signal<{ amount: string; name: string; when: string } | null>(null)
 export const scamPauseUntil = signal(0)
 export const updateAvailable = signal(false)
@@ -99,7 +102,9 @@ export function addChat(who: ChatLine['who'], text: string): void {
 }
 export const lastAnswerTransferId = computed(() => machine.value.transferId)
 
-export const simulated = computed(() => bankMode.value === 'mock' || bankMode.value === 'sandbox')
+export const simulated = computed(
+  () => bankMode.value === 'mock' || bankMode.value === 'sandbox' || bankTestMode.value,
+)
 
 /** Display-only threshold for the scam-pause warning (flag scamPause). The server decides the transfer. */
 const SCAM_PAUSE_KOBO = 10_000_000
@@ -816,8 +821,9 @@ export async function boot(): Promise<BootResult> {
       api
         .health()
         .then((h) => {
-          bankMode.value = h.bankMode as 'mock' | 'sandbox' | 'live'
+          bankMode.value = h.bankMode as BankMode
           bankSimulated.value = h.bankSimulated
+          bankTestMode.value = h.bankTestMode ?? false
         })
         .catch(() => {
           bankMode.value = null

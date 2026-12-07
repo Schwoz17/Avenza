@@ -10,7 +10,7 @@ const money = z.union([z.number(), z.string()]).nullable().optional()
 
 export const healthWire = z.looseObject({
   status: str,
-  bank: z.looseObject({ mode: str, simulated: z.boolean(), ready: z.boolean().optional() }),
+  bank: z.looseObject({ mode: str, simulated: z.boolean(), ready: z.boolean().optional(), test_mode: z.boolean().optional() }),
 })
 
 const demoWire = z.object({ bank_code: str, bank_name: str, account_number: str, account_name: str })
