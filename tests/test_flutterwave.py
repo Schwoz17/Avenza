@@ -443,6 +443,54 @@ async def test_dropped_reply_is_never_resent_by_default(services, sim):
     assert row.provider_id is None and row.request_json["reference"] == t.bank_reference
 
 
+async def test_lost_reply_is_never_given_up_as_failed_with_replay_off(services, sim):
+    """Replay off, reply dropped after Flutterwave paid: past the reconciler's 15-minute
+    give-up the transfer must not become FAILED ("no money moved" would be false)."""
+    from datetime import timedelta
+
+    from avenza.timeutil import utcnow
+
+    assert services["settings"].flw_replay_on_timeout is False
+    transfers = services["transfers"]
+    sim.fail_next("drop_after")
+    _c, _r, done = await pay(services)
+    assert states(done) == [TransferState.PENDING_UNKNOWN.value]
+    t = only_transfer(services)
+    status = await services["bank"].get_transfer_status(reference=t.bank_reference, idempotency_key=t.idempotency_key)
+    assert status.status == "PENDING"  # never NOT_FOUND for "sent, no reply"
+
+    with services["session_factory"]() as db:
+        row = db.get(Transfer, t.id)
+        row.submitted_at = utcnow() - timedelta(seconds=1000)  # past give_up_after_s=900
+        db.commit()
+    for _ in range(2):
+        await transfers.reconcile(stale_after_s=0, resubmit_after_s=60, give_up_after_s=900)
+    final = transfers.get(t.id)
+    assert final.state == TransferState.PENDING_UNKNOWN.value
+    assert final.state != TransferState.FAILED.value and final.failure_reason is None
+    assert sim.payout_count == 1 and len(payout_posts(sim)) == 1
+
+
+async def test_stale_sending_row_is_pending_not_not_found(services, sim):
+    """A row left in SENDING (process died mid-POST) is unknown, never NOT_FOUND."""
+    from datetime import timedelta
+
+    from avenza.bank.flutterwave import SENDING
+    from avenza.models import ProviderTransfer
+    from avenza.timeutil import utcnow
+
+    bank = services["bank"]
+    key = "avz_crashed_mid_post_0001"
+    body = bank._transfer_body(bank.reference_for(key), 300_000, "044", "0690000032")
+    with services["session_factory"]() as db:
+        db.add(ProviderTransfer(reference=bank.reference_for(key), idempotency_key=key, request_json=body,
+                                last_status=SENDING, updated_at=utcnow() - timedelta(minutes=30)))
+        db.commit()
+    status = await bank.get_transfer_status(idempotency_key=key)
+    assert status.status == "PENDING"
+    assert payout_posts(sim) == []  # replay is off: nothing sent
+
+
 async def test_reply_dropped_after_processing_replays_and_gets_the_cached_reply(sim):
     settings = flw_settings(flw_replay_on_timeout=True)
     services = _full_services(settings)
