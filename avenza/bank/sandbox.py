@@ -29,7 +29,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -48,6 +47,8 @@ from .adapter import (
     BankTimeout,
     BankUnavailable,
 )
+from .names import display_name
+from .names import same_name as _same_name
 
 logger = logging.getLogger("avenza.bank.xtradot")
 
@@ -138,27 +139,6 @@ def _to_kobo(value: object) -> int | None:
 
 def _naira(kobo: int) -> float:
     return round(kobo / 100, 2)
-
-
-def display_name(name: str) -> str:
-    """Bank names arrive in capitals ("NGOZI ADAOBI EZE"). Speak them as names.
-
-    Some text-to-speech engines spell out all-caps words letter by letter, so
-    the read-back uses "Ngozi Adaobi Eze". Mixed-case names are left alone.
-    """
-    name = " ".join((name or "").split())
-    if not name or name != name.upper():
-        return name
-    return " ".join(part[:1].upper() + part[1:].lower() if part.isalpha() else part.title() for part in name.split())
-
-
-def _same_name(a: str, b: str) -> bool:
-    def fold(text: str) -> str:
-        text = unicodedata.normalize("NFKD", text or "")
-        text = "".join(ch for ch in text if not unicodedata.combining(ch))
-        return " ".join(text.casefold().split())
-
-    return fold(a) == fold(b)
 
 
 @dataclass

@@ -11,6 +11,8 @@ export interface HealthInfo {
   bankMode: string
   bankSimulated: boolean
   bankReady: boolean
+  /** A real provider's test environment (Flutterwave sandbox): real calls, test money. */
+  bankTestMode?: boolean
 }
 
 export interface RegistrationStart {

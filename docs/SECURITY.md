@@ -33,6 +33,8 @@ These are the rules that must never be weakened. Each has a test.
    before retrying a timeout.
 7. **Failure never retries silently.**
    `FAILED` is terminal. `PENDING_UNKNOWN` requires an explicit status check.
+   Xtradot mode: never resend after a timeout. Flutterwave mode: only one identical replay: same stored body, same idempotency key, same reference, at most once, approved by Henry and Muiz on 8 Dec 2026
+   (see "Flutterwave mode" below).
 8. **No silence-driven transitions.**
    Timers only expire drafts and approvals. They never approve or submit.
 9. **The dev bypass cannot run in production.**
@@ -226,6 +228,41 @@ database as sensitive.
   no biometric data, only a signature.
 - No PINs, card numbers, CVVs, passwords, or funds are stored.
 
+### Flutterwave mode (`BANK_MODE=flutterwave`)
+
+Flutterwave pays out of **one merchant balance**, not each customer's own
+account. Until there is a per-customer ledger (or each partner connects its own
+Flutterwave account), this build is a **single-customer demo**:
+
+- `FLW_SINGLE_CUSTOMER_DEMO=true` (default): enrolment refuses a second
+  customer; only the first customer, or IDs in `FLW_ALLOWED_USER_IDS`, may add a
+  device. The adapter also refuses any other customer (`not_permitted`) before
+  anything is sent, and answers balance questions only for that customer.
+- History comes from Avenza's own records: `list_transactions` is always empty,
+  because Flutterwave's list holds every user's payouts.
+- `FLW_CLIENT_ID`, `FLW_CLIENT_SECRET`, `FLW_WEBHOOK_SECRET_HASH` live in `.env`
+  or the host's secret store only, and are kept out of `Settings`' repr. Logs
+  carry method, path, status and trace ID: never the token, the secret or a full
+  account number.
+- `X-Scenario-Key` is sent only with `FLW_ENV=sandbox`. `FLW_ENV=live` refuses to
+  start unless `APP_ENV=production` and `ALLOW_DEV_APPROVAL=false`.
+- Paying twice: one Avenza idempotency key always gives the same
+  `X-Idempotency-Key` and the same `AVZ-` reference, and Flutterwave refuses a
+  reused reference. The request is saved in `provider_transfers` before it is
+  sent, so a lost reply can be traced.
+- A lost reply or a 5xx is an unknown outcome (`PENDING_UNKNOWN`). The rule:
+  **only one identical replay: same stored body, same idempotency key, same reference, at most once, approved by Henry and Muiz on 8 Dec 2026.** The replay is claimed with an atomic database
+  update, so concurrent status checks cannot send it twice. Flutterwave returns
+  the original response if the first request arrived, or creates the transfer
+  if it did not: either way one transfer. Any outcome of the replay other than
+  success stays `PENDING_UNKNOWN` with `flw.needs_manual_check` in the audit log,
+  never `FAILED`. `FLW_REPLAY_ON_TIMEOUT=false` (default `true`) returns to
+  "never resend".
+- Webhooks (`/hooks/flutterwave`) are verified (`flutterwave-signature` HMAC or
+  `verif-hash`) and only trigger a status read; they never change a transfer.
+- `provider_transfers` must survive restarts: use Postgres or a persistent
+  volume, never a disk that a redeploy wipes.
+
 ---
 
 ## 8. Risk controls
@@ -287,6 +324,11 @@ Before exposing an instance beyond your machine:
 - No rate limiting in the app itself.
 - No key rotation or encryption at rest beyond the database's own controls.
 - The sandbox bank adapter's endpoints are placeholders marked `CONFIRM`.
+- Flutterwave mode is single-customer only, and is tested against a local
+  simulator; the facts in section 12 of the integration brief (webhook header,
+  idempotency-key lifetime, insufficient-balance error code, bank-list and
+  balance paths) are unconfirmed until `scripts/flw_smoke.py` runs against the
+  real sandbox.
 - Live STT/TTS adapters are not verified against provider accounts.
 - Non-English prompt translations are unverified.
 - SQLite is not suitable for multi-writer production use.

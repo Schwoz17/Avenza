@@ -567,12 +567,16 @@ class TransferService:
 
         Sandbox: the customer's own Xtradot account (``users.source_account``,
         else ``SANDBOX_SOURCE_ACCOUNT``). Mock: the user id, as before.
+        Flutterwave: the user id; Flutterwave debits the merchant balance and
+        the adapter checks this id against its allowed list.
         """
+        if self.settings.bank_mode == "flutterwave":
+            return user_id
         with self.session_factory() as db:
             user = db.get(User, user_id)
             if user is not None and user.source_account:
                 return user.source_account
-        if not getattr(self.bank, "simulated", True) and self.settings.sandbox_source_account:
+        if self.settings.bank_mode == "sandbox" and self.settings.sandbox_source_account:
             return self.settings.sandbox_source_account
         return user_id
 

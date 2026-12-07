@@ -4,6 +4,20 @@ All 481 tests pass (415 existing + 66 new in `tests/test_fixes.py`). 51 of the
 new tests fail on the previous code, which shows they catch the defects below.
 
 
+## 7 December 2026: BANK_MODE=flutterwave (integration brief)
+
+- New `FlutterwaveBank` adapter for the Flutterwave v4 Transfers API, a local
+  simulator (`python -m avenza.bank.flutterwave_sim`), `tests/test_flutterwave.py`
+  (51 tests, written before the adapter) and `scripts/flw_smoke.py`.
+- New `provider_transfers` table (created automatically), `POST /hooks/flutterwave`,
+  `FLW_*` settings, `bank.test_mode` in `/health` and `/config`.
+- Single-customer demo guard: one customer may spend the merchant balance.
+- After a lost reply: one identical replay (same stored body, same idempotency
+  key, same reference, at most once), approved by Henry and Muiz on 8 Dec 2026.
+  On by default; `FLW_REPLAY_ON_TIMEOUT=false` switches it off.
+- `mock` and `sandbox` modes are unchanged; `display_name`/`same_name` moved to
+  `avenza/bank/names.py` (still importable from `sandbox.py`).
+
 ## 10 November 2026 (late): replies always in the chosen language
 
 - The language chosen in onboarding (or by saying "speak Yoruba") is kept.

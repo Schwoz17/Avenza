@@ -48,3 +48,20 @@ describe('central HTTP client', () => {
     await expect(request('/me', (d) => d)).rejects.toMatchObject({ status: 0, kind: 'network' })
   })
 })
+
+describe('bank mode from /health', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads the Flutterwave sandbox test_mode flag so the test label still shows', async () => {
+    const { HttpApiClient } = await import('./HttpApiClient')
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(json(200, { status: 'ok', bank: { mode: 'flutterwave', simulated: false, ready: true, test_mode: true } })))
+    const h = await new HttpApiClient().health()
+    expect(h).toMatchObject({ bankMode: 'flutterwave', bankSimulated: false, bankTestMode: true })
+  })
+
+  it('treats a missing test_mode as live money (no label from it)', async () => {
+    const { HttpApiClient } = await import('./HttpApiClient')
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(json(200, { status: 'ok', bank: { mode: 'sandbox', simulated: false } })))
+    expect((await new HttpApiClient().health()).bankTestMode).toBe(false)
+  })
+})

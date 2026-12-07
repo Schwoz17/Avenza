@@ -126,6 +126,26 @@ class Transfer(Base):
     )
 
 
+class ProviderTransfer(Base):
+    """Flutterwave's IDs for Avenza transfers. Owned by FlutterwaveBank.
+
+    Written and committed before the payout POST, so a transfer whose reply
+    was lost can always be found again (our reference, the idempotency key and
+    the exact body sent).
+    """
+
+    __tablename__ = "provider_transfers"
+
+    reference: Mapped[str] = mapped_column(String(80), primary_key=True)  # AVZ-..., our reference
+    provider: Mapped[str] = mapped_column(String(24), default="flutterwave")
+    idempotency_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)  # Avenza's key
+    provider_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)  # trf_...
+    request_json: Mapped[dict] = mapped_column(JSON)  # exact body sent
+    last_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
 

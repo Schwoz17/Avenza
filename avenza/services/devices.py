@@ -27,6 +27,24 @@ class DeviceService:
         self.security = security
         self.settings = settings
 
+    def _single_customer_guard(self, db, user_id: str | None = None) -> None:
+        """Flutterwave single-customer demo: one customer may spend the merchant balance.
+
+        A new customer is refused once anyone is enrolled. An existing customer
+        may add a device only if they are the first customer or listed in
+        FLW_ALLOWED_USER_IDS. Other bank modes are unaffected.
+        """
+        s = self.settings
+        if s.bank_mode != "flutterwave" or not s.flw_single_customer_demo:
+            return
+        first = db.scalar(select(User.id).order_by(User.created_at.asc(), User.id.asc()).limit(1))
+        if user_id is None:
+            if first is not None:
+                raise ApprovalError("this Flutterwave demo already has its one customer")
+            return
+        if user_id != first and user_id not in s.flw_allowed_ids:
+            raise ApprovalError("this customer may not use the Flutterwave demo")
+
     @staticmethod
     def _hash_token(token: str) -> str:
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -51,7 +69,9 @@ class DeviceService:
                 user = db.get(User, user_id)
                 if user is None:
                     raise ApprovalError("customer not found")
+                self._single_customer_guard(db, user_id)
             else:
+                self._single_customer_guard(db)
                 user = User(
                     id=uuid.uuid4().hex,
                     display_name=display_name.strip()[:200] or "Avenza customer",
@@ -143,6 +163,7 @@ class DeviceService:
         if not self.dev_tools_allowed():
             raise ApprovalError("developer enrolment is disabled")
         with self.audit.unit_of_work() as db:
+            self._single_customer_guard(db)
             user = User(
                 id=uuid.uuid4().hex,
                 display_name=display_name.strip()[:200] or "Demo customer",

@@ -14,7 +14,7 @@ const sourceWire = z.looseObject({ source_account: z.string() })
 export class HttpApiClient implements ApiClient {
   async health() {
     const d = await request('/health', (x) => healthWire.parse(x), { auth: false, timeoutMs: 6000 })
-    return { ok: d.status === 'ok', bankMode: d.bank.mode, bankSimulated: d.bank.simulated, bankReady: d.bank.ready ?? true }
+    return { ok: d.status === 'ok', bankMode: d.bank.mode, bankSimulated: d.bank.simulated, bankReady: d.bank.ready ?? true, bankTestMode: d.bank.test_mode ?? false }
   }
   config() {
     return request('/config', (x) => mapConfig(configWire.parse(x)), { auth: false })
