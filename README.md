@@ -1,12 +1,21 @@
 # Avenza — voice banking layer
 
-Avenza is a working prototype of a voice-first transfer flow with one rule:
+Avenza lets a customer send money by speaking: "send five thousand naira to
+GTBank 0123987001". It reads back the bank-verified name, the customer says
+yes, and a fingerprint approves the payment. Nothing has to be read, typed or
+found on screen, so it is built for customers that banking apps leave out:
+**blind and low-vision customers, older customers and customers with low
+literacy**.
+
+Avenza is **Team Forte's entry in the AI Startup Challenge 2026**.
+
+The core rule:
 
 > **Voice only drafts a transfer. Only a customer fingerprint, verified by the
 > backend, may move money.**
 
 Avenza holds no funds, runs no KYC, and does not settle payments. It sits in
-front of a bank adapter. The included bank is a local simulation that moves no
+front of a bank adapter. The default bank is a local simulation that moves no
 real money and is labelled as simulated everywhere it appears.
 
 ---
@@ -18,16 +27,16 @@ real money and is labelled as simulated everywhere it appears.
 | Transfer state machine | **Working.** Every transition is checked in code. Voice alone can never reach `APPROVED`. |
 | Amount / account / bank parser | **Working and deterministic.** Digits, spoken English, mixed-language number words, 15 vs 50, whole-kobo amounts. |
 | WebAuthn fingerprint approval | **Working.** Real registration and assertion verification with the `webauthn` library; replay, expiry and field tampering are rejected. Proven by tests with a software authenticator. |
-| Idempotency / exactly-once | **Working against the mock bank.** Unique idempotency key, status check before retry, duplicate replies settle once. A background reconciler resolves unknown outcomes even after the customer disconnects. |
+| Idempotency / exactly-once | **Working against the mock bank and the Xtradot and Flutterwave simulators.** Unique idempotency key on every money request, status check before any retry, duplicate replies settle once. A background reconciler resolves unknown outcomes even after the customer disconnects. **Xtradot:** never resends after a timeout (status checks and requery only). **Flutterwave:** the same `X-Idempotency-Key` and `AVZ-` reference for every attempt, and after a lost reply **one identical replay**: same stored body, same idempotency key, same reference, at most once (approved by Henry and Muiz on 8 Dec 2026; `FLW_REPLAY_ON_TIMEOUT=false` turns it off). Any other replay outcome stays pending, never "failed". Tests count the payouts in every case. Not yet run against the real Flutterwave sandbox. |
 | Reconnects | **Working.** Transfers belong to the customer, not the socket: a reconnect resumes the read-back, the fingerprint request or the bank status. One transfer in flight per customer. |
 | Risk warnings | **Working.** Repeat-payment, new-recipient/large-amount and name-mismatch warnings are spoken before the read-back. |
 | Latency logging | **Working.** Per-stage timings in `reports/latency.jsonl`; `python scripts/latency_report.py` prints median and p90. |
 | Hash-chained audit log | **Working.** Tamper, deletion and broken links are detected by `/audit/verify`. |
 | WebSocket + PWA client | **Working.** Installable PWA, mic capture, VAD, read-back, fingerprint approval, typed-text fallback. |
 | Bank | **Simulated** by default (`BANK_MODE=mock`). `BANK_MODE=sandbox` uses the **Xtradot Bank sandbox** (Forge 2026 guide §5): name-enquiry refs, intra/interbank, idempotency, never-resend on timeout, requery, charges, reversals, signed webhooks, history, receipts and balance. Tested end to end against a local simulator built from the guide; run `scripts/sandbox_smoke.py` in the cluster to confirm against the real sandbox. `BANK_MODE=flutterwave` pays through the **Flutterwave v4 Transfers API** from a merchant balance (**single-customer demo**, see `docs/SECURITY.md`); tested against `avenza/bank/flutterwave_sim.py`, confirm with `scripts/flw_smoke.py`. All data is synthetic. |
-| Deployment | **Ready for the Forge cluster**: `deploy/forge/` (manifest, deploy script) and `docs/FORGE.md`. Huawei MaaS (`glm-5.2`) for the LLM fallback. |
-| Speech-to-text | **Simulated** by default: the browser's speech recognition or typed text supplies the transcript. With `STT_PROVIDER=ai`, audio streams live to Deepgram/YarnGPT/Sahara with partial transcripts and a batch fallback. Not yet tested against live accounts. |
-| Text-to-speech | **Simulated** by default: the browser speaks the prompts. With `TTS_PROVIDER=yarngpt` (or `yarn`), every prompt including the read-back is synthesised server-side, cached, and sent inside `prompt.play`; the device voice is the fallback. Not yet tested against a live account. |
+| Deployment | **Runs locally or in Docker.** Locally: `python run.py` (SQLite; the mock bank or a local Xtradot/Flutterwave simulator), see [Quick start](#quick-start). Docker: `docker compose up --build` builds `frontend/` into the same image as the API and runs it with PostgreSQL 16 and the mock bank on port 8000, see [Docker and PostgreSQL](#docker-and-postgresql). The optional LLM intent fallback uses any OpenAI-compatible API (Groq by default, off unless `LLM_ENABLED=true`). History: first deployed on the Forge 2026 hackathon Kubernetes cluster with Huawei MaaS (`deploy/forge/`, `docs/FORGE.md`). |
+| Speech-to-text | **Simulated** by default: the browser's speech recognition or typed text supplies the transcript. With `STT_PROVIDER=ai`, audio streams live with partial transcripts and a provider fallback chain set by `AI_STT_CHOICE` (e.g. Intron Sahara first, then YarnGPT live ASR). **Measured 10 Nov 2026** (3-turn latency probe on the cluster): **Intron Sahara works**, but the final transcript arrives ~5.7–6.0 s after the end of speech, the slowest stage; whole replies took a median of 11.4 s against a ~2 s target. Only English (`en`) is confirmed for Sahara. YarnGPT live ASR and Deepgram are implemented but not yet verified live. |
+| Text-to-speech | **Simulated** by default: the browser speaks the prompts. With `TTS_PROVIDER=yarngpt`, every prompt including the read-back is synthesised server-side, cached, and sent inside `prompt.play`; the device voice is the fallback. **Measured 10 Nov 2026** with hosted YarnGPT: first audio 3.5–4.6 s for 175 characters, minimum 20 characters, about 1 credit per character. Fixed prompts are pre-generated at startup so only read-backs wait, and a long read-back can hit `TTS_TIMEOUT_S=6` and fall back to the device voice. Self-hosted YarnGPT on Modal took 42 s cold and ~21–27 s warm, so it only pre-voices the fixed prompts (`YARNGPT_MODAL_MODE=prewarm`). |
 | AI/ML layer | **Integrated.** The vendored `avenza_ai` package adds hybrid intent (keyword + optional Llama), a deterministic amount cross-check, AI read-backs, richer history phrases, streaming STT and YarnGPT TTS. It cannot approve a transfer. |
 | Yorùbá / Hausa / Igbo / Pidgin | **Unverified translations.** Only English is claimed as checked. |
 | KYC, holding funds, settlement, real bank | **Not implemented.** Out of scope for this design. |
@@ -40,17 +49,27 @@ credentials, or a native-speaker language test. It does not pretend otherwise.
 
 ## Quick start
 
-Requires Python 3.11+ (developed on 3.14).
+Requires Python 3.11+. Tested on Python 3.12 and 3.13.
 
 ```powershell
 python -m pip install -r requirements.txt
+cd frontend
+Set-Content .env.production.local "VITE_API_BASE_URL="   # once; gitignored
+npm ci
+npm run build
+cd ..
 python run.py
 ```
 
 Open <http://localhost:8000>. The default database is SQLite (`avenza.db`), the
-bank is the local mock, and the PWA is served from the same origin.
+bank is the local mock, and the client is served from the same origin as the
+API: the `frontend/` app when `frontend/dist` exists, otherwise the legacy
+`web/` PWA. `frontend/.env.production.local` sets an empty `VITE_API_BASE_URL`
+so the build calls this server; without it, `frontend/.env.production` points
+the app elsewhere.
 
-For a real fingerprint approval:
+With the `frontend/` app, onboarding and transfers are one spoken conversation.
+The steps below are for the `web/` fallback. For a real fingerprint approval:
 
 1. Enter a display name.
 2. Tick the consent box.
@@ -89,15 +108,25 @@ The suite covers the parser, state machine, transfers (double tap, repeated
 command, lost reply, timeout then retry, exactly one payment), WebAuthn approval
 (no approval / expired / replayed / modified / wrong device), audit tampering,
 the orchestrator, REST and WebSocket behaviour, the AI/ML package and its
-integration. It uses an in-memory SQLite database and a software authenticator;
-no network or hardware is required. Current count: **415 tests**.
+integration, and the Xtradot and Flutterwave adapters against local simulators
+(including lost replies, refused connections and the Flutterwave replay rule).
+It uses an in-memory SQLite database and a software authenticator; no network or
+hardware is required.
+
+Current count (8 Dec 2026): **673 backend tests** and **114 frontend tests**, all
+passing. `pytest.ini` already adds `-q`, so run plain `python -m pytest` to see
+the total. Frontend:
+
+```powershell
+cd frontend; npx tsc -b; npx vitest run
+```
 
 ---
 
 ## Architecture
 
 ```
-┌──────────────────────────── PWA (web/) ────────────────────────────┐
+┌──── client: frontend/ (Preact + TS); fallback: web/ (legacy PWA) ──┐
 │  mic → energy VAD → 16 kHz mono PCM ─┐                             │
 │  browser SpeechRecognition ──────────┤                             │
 │  typed text (demo fallback) ─────────┤                             │
@@ -113,9 +142,9 @@ no network or hardware is required. Current count: **415 tests**.
 │  parser.py      amount / account / bank / time (authoritative)     │
 │  services/      transfers, devices, sessions                       │
 │  security.py    WebAuthn registration + approval + unlock          │
-│  bank/          BankAdapter → MockBank or SandboxBank              │
+│  bank/          BankAdapter → MockBank, Xtradot or Flutterwave     │
 │  audit.py       SHA-256 hash chain                                 │
-│  avenza_ai/     vendored AI/ML: intent, speech, read-back, eval     │
+│  avenza_ai/     vendored AI/ML: intent, speech, read-back, eval    │
 └──────────────────────────────────────┬─────────────────────────────┘
                                        │
                           SQLite / PostgreSQL (SQLAlchemy 2)
@@ -311,7 +340,7 @@ A step-by-step script, including failure-mode demos, is in
 
 ```
 avenza/
-  main.py          FastAPI app, REST routes, static PWA
+  main.py          FastAPI app, REST routes, serves the client
   ws.py            WebSocket protocol
   orchestrator.py  turn flow, field collection, read-back, approval
   parser.py        deterministic amount/account/bank/time parser
@@ -321,12 +350,13 @@ avenza/
   security.py      WebAuthn registration/approval/unlock
   audit.py         hash-chained audit log
   models.py        SQLAlchemy models
-  bank/            adapter, mock ledger, sandbox placeholder
+  bank/            adapter, mock ledger, Xtradot and Flutterwave adapters + simulators
   providers/       STT/TTS interfaces and adapters
   services/        transfers, devices, sessions
 avenza_ai/         vendored AI/ML layer (intent, parsing, speech, eval)
 data/              language-test manifest used by the AI evaluation tools
-web/               installable PWA (HTML/CSS/JS, service worker, icons)
+frontend/          main client: Preact + TypeScript + Vite app, built into frontend/dist
+web/               fallback client: legacy PWA, served only when frontend/dist is missing
 scripts/           cert, prompt audio, seed, icons, AI demo
 tests/             pytest suite + software WebAuthn authenticator + tests/ai
 docs/              protocol, security, demo, AI integration, docs/ai
@@ -337,9 +367,12 @@ docs/              protocol, security, demo, AI integration, docs/ai
 ## Limitations
 
 - No real bank, no settlement, no funds, no KYC, no card or PIN handling.
-- The sandbox adapter is a placeholder; endpoints must be confirmed with the
-  provider before use.
-- Live STT/TTS adapters are not verified against provider accounts.
+- The Xtradot and Flutterwave adapters are built and tested against local
+  simulators. Xtradot was also exercised on the Forge cluster's sandbox in
+  November 2026; Flutterwave has not yet been run against its real sandbox.
+- Live speech is only partly verified: Intron Sahara and hosted YarnGPT TTS were
+  measured on 10 Nov 2026 and are too slow for a ~2 s reply; YarnGPT live ASR
+  and Deepgram are unverified.
 - The AI/ML layer is built and unit-tested on mocks. It has not been run
   against live providers, real audio or real users. Non-English number words and
   prompts still need a native-speaker review and the language test.
